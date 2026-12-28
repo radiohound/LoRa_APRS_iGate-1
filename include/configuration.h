@@ -89,6 +89,7 @@ public:
     long    txSignalBandwidth;
     int     power;
     bool    cadActive;
+    bool    lacfTx;             // send own packets as LACF 3.0.0-dev.2 (experimental)
 };
 
 class Display {

@@ -119,6 +119,7 @@ bool Configuration::writeFile() {
         data["lora"]["txSignalBandwidth"]           = loramodule.txSignalBandwidth;
         data["lora"]["power"]                       = loramodule.power;
         data["lora"]["cadActive"]                   = loramodule.cadActive;
+        data["lora"]["lacfTx"]                      = loramodule.lacfTx;
 
         int rxSpreadingFactor = loramodule.rxSpreadingFactor;
         int txSpreadingFactor = loramodule.txSpreadingFactor;
@@ -329,7 +330,8 @@ bool Configuration::readFile() {
             data["lora"]["txCodingRate4"].isNull() ||
             data["lora"]["txSignalBandwidth"].isNull() ||
             data["lora"]["power"].isNull() ||
-            data["lora"]["cadActive"].isNull()) needsRewrite = true;
+            data["lora"]["cadActive"].isNull() ||
+            data["lora"]["lacfTx"].isNull()) needsRewrite = true;
         loramodule.rxActive             = data["lora"]["rxActive"] | true;
         loramodule.rxFreq               = data["lora"]["rxFreq"] | 433775000;
         loramodule.rxSpreadingFactor    = data["lora"]["rxSpreadingFactor"] | 12;
@@ -342,6 +344,7 @@ bool Configuration::readFile() {
         loramodule.txSignalBandwidth    = data["lora"]["txSignalBandwidth"] | 125000;
         loramodule.power                = data["lora"]["power"] | 20;
         loramodule.cadActive            = data["lora"]["cadActive"] | true;
+        loramodule.lacfTx               = data["lora"]["lacfTx"] | false;
 
         if (data["display"]["alwaysOn"].isNull() ||
             data["display"]["timeout"].isNull() ||
@@ -546,6 +549,7 @@ void Configuration::setDefaultValues() {
     loramodule.txSignalBandwidth    = 125000;
     loramodule.power                = 20;
     loramodule.cadActive            = true;
+    loramodule.lacfTx               = false;
 
     display.alwaysOn                = true;
     display.timeout                 = 4;

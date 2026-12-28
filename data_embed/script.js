@@ -172,6 +172,7 @@ function loadSettings(settings) {
     document.getElementById("lora.txSignalBandwidth").value             = settings.lora.txSignalBandwidth;
     document.getElementById("lora.power").value                         = settings.lora.power;
     document.getElementById("lora.cadActive").checked                   = settings.lora.cadActive;
+    document.getElementById("lora.lacfTx").checked                      = settings.lora.lacfTx;
     LoRaTxCheckbox.checked = settings.lora.txActive;
     LoRaTxFreq.disabled             = !LoRaTxCheckbox.checked;
     LoRaTxSpreadingFactor.disabled  = !LoRaTxCheckbox.checked;

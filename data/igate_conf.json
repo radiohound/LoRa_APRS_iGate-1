@@ -52,7 +52,8 @@
         "txCodingRate4": 5,
         "txSignalBandwidth": 125000,
         "power": 20,
-        "cadActive": true
+        "cadActive": true,
+        "lacfTx": false
     },
     "display": {
         "alwaysOn": true,

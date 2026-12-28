@@ -1,0 +1,1 @@
+{"name":"LacfFrame","version":"0.1.0","description":"LACF 3.0.0-dev.2 (an experimental draft, RF tests only)","build":{"flags":["-DHB_FAST","-O2","-w"],"srcFilter":["+<*.c>","+<*.cpp>","-<impl/>"]}}

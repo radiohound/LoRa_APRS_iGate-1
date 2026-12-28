@@ -29,6 +29,7 @@
 #include "display.h"
 #include "utils.h"
 #include "thermal_utils.h"
+#include "lacf_link.h"
 
 
 extern Configuration    Config;
@@ -207,6 +208,57 @@ namespace LoRa_Utils {
         radio.setBandwidth(signalBandwidth);
     }
 
+    static std::string ownCallsign() {
+        String c = (Config.tacticalCallsign == "" ? Config.callsign : Config.tacticalCallsign);
+        return c.c_str();
+    }
+
+    // What the capability bytes of LACF say about this station.
+    static LACF::Station lacfStation() {
+        LACF::Station s;
+        bool digi = Config.digi.mode > 0;
+        s.role  = !Config.loramodule.rxActive ? 0 : (digi ? (Config.aprs_is.active ? 5 : 2) : 1);
+        s.sf    = Config.loramodule.rxSpreadingFactor;
+        s.bwHz  = Config.loramodule.rxSignalBandwidth;
+        s.cr    = Config.loramodule.rxCodingRate4;
+        s.dBm   = validPower(Config.loramodule.power);
+        s.rxHz  = Config.loramodule.rxFreq;
+        return s;
+    }
+
+    // Reads a received frame. A LACF 3.0.0-dev.2 frame (3C FF 03) comes out as the text frame it stands for, so the rest of the
+    // firmware treats it like any other; raw then keeps the frame as received, for a digipeater. Other frames are unchanged.
+    static int readFrame(String& packet, uint8_t* raw, size_t& rawLen, bool& isLacf) {
+        size_t len = radio.getPacketLength();
+        if (len > 255) len = 255;
+        int state = radio.readData(raw, len);
+        raw[len] = 0;
+        rawLen = len;
+        isLacf = false;
+        if (state == RADIOLIB_ERR_NONE && LACF::isFrame(raw, len)) {
+            std::string text, announced;
+            const char* why = "";
+            if (LACF::decode(raw, len, text, &announced, &why)) {
+                isLacf = true;
+                packet = "\x3c\xff\x01";
+                packet += text.c_str();
+                Utils::println("LACF: " + String((unsigned)len) + " bytes received, " + String((unsigned)text.length() + 3) + " as text");
+                if (!announced.empty()) Utils::println("LACF: sender announces " + String(announced.c_str()));
+            } else {
+                Utils::println("LACF frame dropped: " + String(why));
+                packet = "";
+            }
+        } else if (state == RADIOLIB_ERR_NONE || state == RADIOLIB_ERR_CRC_MISMATCH) {
+            packet = String((char*)raw);
+        }
+        return state;
+    }
+
+    static void noteForRelay(const String& packet, const uint8_t* raw, size_t rawLen, bool isLacf) {
+        if (isLacf) LACF::received(raw, rawLen, packet.c_str() + 3, radio.getRSSI(), radio.getSNR(), radio.getFrequencyError(), millis());
+        else LACF::receivedOther();
+    }
+
     bool doCAD() {      // CAD (Channel Activity Detection)
         return radio.scanChannel() != RADIOLIB_CHANNEL_FREE;    // false=channel free | true=RADIOLIB_LORA_DETECTED or CAD failed
     }
@@ -250,6 +302,20 @@ namespace LoRa_Utils {
             }
         #endif
 
+        // LACF: a repeat of a LACF frame is sent as LACF; this station's own packets only when switched on. Third-party
+        // packets and repeats of text frames stay text.
+        std::vector<uint8_t> lacf;
+        LACF::Relay relay = LACF::relay(newPacket.c_str(), ownCallsign(), lacf);
+        if (relay == LACF::ABSTAIN) {
+            Utils::println("LACF: cannot be relayed as LACF, not repeated: " + newPacket);
+            return;
+        }
+        bool ownLacf = false;
+        if (relay == LACF::NOT_LACF && Config.loramodule.lacfTx && newPacket.startsWith(String(ownCallsign().c_str()) + ">")) {
+            int colon = newPacket.indexOf(':');
+            if (colon > 0 && newPacket.charAt(colon + 1) != '}') ownLacf = LACF::encodeOwn(newPacket.c_str(), lacfStation(), millis(), lacf);
+        }
+
         if (Config.loramodule.txFreq != Config.loramodule.rxFreq) {
             if (!packetIsBeacon || (packetIsBeacon && Config.beacon.beaconFreq == 1)) {
                 changeFreqTx();
@@ -275,7 +341,19 @@ namespace LoRa_Utils {
             #ifdef FAN_CTRL_PIN
                 THERMAL_Utils::onTxStart();
             #endif
-            int state = radio.transmit("\x3c\xff\x01" + newPacket);
+            int state;
+            if (lacf.empty()) {
+                state = radio.transmit("\x3c\xff\x01" + newPacket);
+            } else {
+                if (relay == LACF::READY) {
+                    LACF::finishRelay(lacf, millis(), radio.getTimeOnAir(lacf.size()) / 1000, Config.loramodule.txSpreadingFactor, Config.loramodule.txSignalBandwidth);
+                }
+                state = radio.transmit(lacf.data(), lacf.size());
+                if (state == RADIOLIB_ERR_NONE) {
+                    if (ownLacf) LACF::sent(millis());
+                    Utils::println("LACF: " + String((unsigned)lacf.size()) + " bytes on air (" + String((unsigned)newPacket.length() + 3) + " as text)");
+                }
+            }
             #ifdef FAN_CTRL_PIN
                 THERMAL_Utils::onTxEnd();
             #endif
@@ -304,8 +382,12 @@ namespace LoRa_Utils {
 
     String receivePacketFromSleep() {
         String packet = "";
-        int state = radio.readData(packet);
+        uint8_t raw[256];
+        size_t rawLen;
+        bool isLacf;
+        int state = readFrame(packet, raw, rawLen, isLacf);
         if (state == RADIOLIB_ERR_NONE && packet != "") {
+            noteForRelay(packet, raw, rawLen, isLacf);
             String sender = packet.substring(3, packet.indexOf(">"));
             if (packet.substring(0,3) == "\x3c\xff\x01" && !STATION_Utils::isBlacklisted(sender)) {
                 Utils::println("<--- LoRa Packet Rx : " + packet.substring(3));
@@ -327,9 +409,13 @@ namespace LoRa_Utils {
                 radio.startReceive();
                 transmitFlag = false;
             } else {
-                int state = radio.readData(packet);
+                uint8_t raw[256];
+                size_t rawLen;
+                bool isLacf;
+                int state = readFrame(packet, raw, rawLen, isLacf);
                 if (state == RADIOLIB_ERR_NONE) {
                     if (packet != "") {
+                        noteForRelay(packet, raw, rawLen, isLacf);
 
                         String sender   = packet.substring(3, packet.indexOf(">"));
                         if (packet.substring(0,3) == "\x3c\xff\x01" && !STATION_Utils::isBlacklisted(sender)) {     // avoid processing BlackListed stations

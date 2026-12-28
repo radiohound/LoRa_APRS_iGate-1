@@ -22,6 +22,7 @@
 #include "station_utils.h"
 #include "aprs_is_utils.h"
 #include "digi_utils.h"
+#include "lacf_link.h"
 #include "wifi_utils.h"
 #include "lora_utils.h"
 #include "display.h"
@@ -215,6 +216,7 @@ namespace DIGI_Utils {
 
         String loraPacket = generateDigipeatedPacket(packet.substring(3));
         if (loraPacket != "") {
+            LACF::repeatQueued(loraPacket.c_str());
             STATION_Utils::addToOutputPacketBuffer(loraPacket);
             if (Config.digi.ecoMode != 1) displayToggle(true);
             lastScreenOn = millis();
